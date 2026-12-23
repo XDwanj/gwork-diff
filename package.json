@@ -1,0 +1,513 @@
+{
+  "name": "gwork-diff",
+  "displayName": "GworkDiff",
+  "description": "Self-contained workspace-grouped uncommitted changes and native Compare References views for VS Code.",
+  "version": "0.2.0",
+  "publisher": "xdwanj",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/XDwanj/gwork-diff"
+  },
+  "homepage": "https://github.com/XDwanj/gwork-diff#readme",
+  "bugs": {
+    "url": "https://github.com/XDwanj/gwork-diff/issues"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "categories": [
+    "SCM Providers"
+  ],
+  "keywords": [
+    "git",
+    "diff",
+    "multi-root",
+    "worktree",
+    "compare",
+    "scm"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "check": "node -e \"for (const f of ['settings.js','git_utils.js','repo_scanner.js','uncommitted_view.js','compare_view.js','compare_flows.js','extension.js']) require('child_process').execFileSync(process.execPath, ['--check', f], {stdio:'inherit'})\"",
+    "test": "node --test test/*.test.js",
+    "package": "npx --yes @vscode/vsce package --no-dependencies"
+  },
+  "activationEvents": [
+    "onView:gworkDiff.uncommitted",
+    "onView:gworkDiff.compare",
+    "onCommand:gworkDiff.compareReferences",
+    "onCommand:gworkDiff.reviewBranch",
+    "onCommand:gworkDiff.openUncommittedPick"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "GworkDiff",
+      "properties": {
+        "gworkDiff.defaultBaseRef": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit base reference (branch, tag, or commit SHA) for GWork Compare. When empty, GworkDiff automatically resolves the best merge-base."
+        },
+        "gworkDiff.baseBranches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "origin/main",
+            "origin/master",
+            "origin/develop",
+            "main",
+            "master",
+            "develop"
+          ],
+          "description": "Ordered candidate base branches used to resolve merge-base when no explicit base or origin/HEAD is found."
+        },
+        "gworkDiff.preferMetaBaseCommit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Prefer the static base_commit from the optional workspace metadata file (.gwork-meta.json) over dynamic merge-base calculation."
+        },
+        "gworkDiff.trunkFolderNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "master",
+            "main"
+          ],
+          "description": "Workspace folder names treated as main trunk folders (collapsed by default in GWork Uncommitted and optionally skipped in multi-root GWork Compare)."
+        },
+        "gworkDiff.skipTrunkFoldersInCompare": {
+          "type": "boolean",
+          "default": true,
+          "description": "Skip plain trunk workspace folders (without a metadata file) in GWork Compare when multiple workspace folders are open."
+        },
+        "gworkDiff.metadataFile": {
+          "type": "string",
+          "default": ".gwork-meta.json",
+          "description": "Optional gworkflow metadata file name for fast worktree discovery and base hints. Leave empty to disable metadata discovery."
+        }
+      }
+    },
+    "views": {
+      "scm": [
+        {
+          "id": "gworkDiff.uncommitted",
+          "name": "GWork Uncommitted"
+        },
+        {
+          "id": "gworkDiff.compare",
+          "name": "GWork Compare"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "gworkDiff.uncommitted",
+        "contents": "No uncommitted changes across open workspaces."
+      },
+      {
+        "view": "gworkDiff.compare",
+        "contents": "No workspace changes relative to base_commit / merge-base.\nUse the Compare References button above to compare any branch or ref."
+      }
+    ],
+    "commands": [
+      {
+        "command": "gworkDiff.compareReferences",
+        "category": "GWork Diff",
+        "title": "Compare References",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "gworkDiff.reviewBranch",
+        "category": "GWork Diff",
+        "title": "Review Branch (Merge-Base)"
+      },
+      {
+        "command": "gworkDiff.openUncommittedPick",
+        "category": "GWork Diff",
+        "title": "Open Uncommitted Changes (Pick Workspace)",
+        "icon": "$(diff-multiple)"
+      },
+      {
+        "command": "gworkDiff.refreshUncommitted",
+        "category": "GWork Diff",
+        "title": "Refresh Uncommitted Changes",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gworkDiff.refreshCompare",
+        "category": "GWork Diff",
+        "title": "Refresh Comparisons",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gworkDiff.clearCustomComparisons",
+        "category": "GWork Diff",
+        "title": "Clear Custom Comparisons",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "gworkDiff.removeCustomComparison",
+        "category": "GWork Diff",
+        "title": "Remove Comparison",
+        "icon": "$(close)"
+      },
+      {
+        "command": "gworkDiff.swapCustomComparison",
+        "category": "GWork Diff",
+        "title": "Swap References",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "gworkDiff.toggleComparisonMode",
+        "category": "GWork Diff",
+        "title": "Switch Three-Dot / Two-Dot"
+      },
+      {
+        "command": "gworkDiff.setWorkspaceBase",
+        "category": "GWork Diff",
+        "title": "Set Compare Base..."
+      },
+      {
+        "command": "gworkDiff.resetWorkspaceBase",
+        "category": "GWork Diff",
+        "title": "Reset Compare Base to Auto"
+      },
+      {
+        "command": "gworkDiff.openNodeMultiDiff",
+        "category": "GWork Diff",
+        "title": "Open Multi-Diff",
+        "icon": "$(diff-multiple)"
+      },
+      {
+        "command": "gworkDiff.openFileDiff",
+        "category": "GWork Diff",
+        "title": "Open Changes"
+      },
+      {
+        "command": "gworkDiff.openSourceFile",
+        "category": "GWork Diff",
+        "title": "Open File",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "gworkDiff.revealInExplorer",
+        "category": "GWork Diff",
+        "title": "Reveal in Explorer View"
+      },
+      {
+        "command": "gworkDiff.openInTerminal",
+        "category": "GWork Diff",
+        "title": "Open in Integrated Terminal"
+      },
+      {
+        "command": "gworkDiff.copyPath",
+        "category": "GWork Diff",
+        "title": "Copy Path"
+      },
+      {
+        "command": "gworkDiff.copyRelativePath",
+        "category": "GWork Diff",
+        "title": "Copy Relative Path"
+      },
+      {
+        "command": "gworkDiff.copyCommitSha",
+        "category": "GWork Diff",
+        "title": "Copy Commit SHA"
+      },
+      {
+        "command": "gworkDiff.stageFile",
+        "category": "GWork Diff",
+        "title": "Stage Change",
+        "icon": "$(add)"
+      },
+      {
+        "command": "gworkDiff.unstageFile",
+        "category": "GWork Diff",
+        "title": "Unstage Change",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "gworkDiff.discardFile",
+        "category": "GWork Diff",
+        "title": "Discard Changes",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "gworkDiff.stageAll",
+        "category": "GWork Diff",
+        "title": "Stage All Changes"
+      },
+      {
+        "command": "gworkDiff.unstageAll",
+        "category": "GWork Diff",
+        "title": "Unstage All Changes"
+      },
+      {
+        "command": "gworkDiff.discardAll",
+        "category": "GWork Diff",
+        "title": "Discard All Changes"
+      },
+      {
+        "command": "gworkDiff.commitRepo",
+        "category": "GWork Diff",
+        "title": "Commit...",
+        "icon": "$(check)"
+      },
+      {
+        "command": "gworkDiff.uncommittedViewAsTree",
+        "category": "GWork Diff",
+        "title": "View as Tree",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "gworkDiff.uncommittedViewAsList",
+        "category": "GWork Diff",
+        "title": "View as List",
+        "icon": "$(list-flat)"
+      },
+      {
+        "command": "gworkDiff.compareViewAsTree",
+        "category": "GWork Diff",
+        "title": "View as Tree",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "gworkDiff.compareViewAsList",
+        "category": "GWork Diff",
+        "title": "View as List",
+        "icon": "$(list-flat)"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "gworkDiff.refreshUncommitted", "when": "false" },
+        { "command": "gworkDiff.refreshCompare", "when": "false" },
+        { "command": "gworkDiff.clearCustomComparisons", "when": "false" },
+        { "command": "gworkDiff.removeCustomComparison", "when": "false" },
+        { "command": "gworkDiff.swapCustomComparison", "when": "false" },
+        { "command": "gworkDiff.toggleComparisonMode", "when": "false" },
+        { "command": "gworkDiff.setWorkspaceBase", "when": "false" },
+        { "command": "gworkDiff.resetWorkspaceBase", "when": "false" },
+        { "command": "gworkDiff.openNodeMultiDiff", "when": "false" },
+        { "command": "gworkDiff.openFileDiff", "when": "false" },
+        { "command": "gworkDiff.openSourceFile", "when": "false" },
+        { "command": "gworkDiff.revealInExplorer", "when": "false" },
+        { "command": "gworkDiff.openInTerminal", "when": "false" },
+        { "command": "gworkDiff.copyPath", "when": "false" },
+        { "command": "gworkDiff.copyRelativePath", "when": "false" },
+        { "command": "gworkDiff.copyCommitSha", "when": "false" },
+        { "command": "gworkDiff.stageFile", "when": "false" },
+        { "command": "gworkDiff.unstageFile", "when": "false" },
+        { "command": "gworkDiff.discardFile", "when": "false" },
+        { "command": "gworkDiff.stageAll", "when": "false" },
+        { "command": "gworkDiff.unstageAll", "when": "false" },
+        { "command": "gworkDiff.discardAll", "when": "false" },
+        { "command": "gworkDiff.commitRepo", "when": "false" },
+        { "command": "gworkDiff.uncommittedViewAsTree", "when": "false" },
+        { "command": "gworkDiff.uncommittedViewAsList", "when": "false" },
+        { "command": "gworkDiff.compareViewAsTree", "when": "false" },
+        { "command": "gworkDiff.compareViewAsList", "when": "false" }
+      ],
+      "view/title": [
+        {
+          "command": "gworkDiff.openUncommittedPick",
+          "when": "view == gworkDiff.uncommitted",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gworkDiff.uncommittedViewAsList",
+          "when": "view == gworkDiff.uncommitted && gworkDiff.uncommittedViewMode == tree",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gworkDiff.uncommittedViewAsTree",
+          "when": "view == gworkDiff.uncommitted && gworkDiff.uncommittedViewMode == list",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gworkDiff.refreshUncommitted",
+          "when": "view == gworkDiff.uncommitted",
+          "group": "navigation@3"
+        },
+        {
+          "command": "gworkDiff.compareReferences",
+          "when": "view == gworkDiff.compare",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gworkDiff.compareViewAsList",
+          "when": "view == gworkDiff.compare && gworkDiff.compareViewMode == tree",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gworkDiff.compareViewAsTree",
+          "when": "view == gworkDiff.compare && gworkDiff.compareViewMode == list",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gworkDiff.refreshCompare",
+          "when": "view == gworkDiff.compare",
+          "group": "navigation@3"
+        },
+        {
+          "command": "gworkDiff.clearCustomComparisons",
+          "when": "view == gworkDiff.compare",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "gworkDiff.openNodeMultiDiff",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkWorkspace || viewItem == gworkRepo || viewItem == gworkFolder || viewItem == gworkCompareGroup || viewItem == gworkCompareCustomGroup || viewItem == gworkCompareRepo || viewItem == gworkCompareFolder || viewItem == gworkCompareCommit)",
+          "group": "inline@1"
+        },
+        {
+          "command": "gworkDiff.commitRepo",
+          "when": "view == gworkDiff.uncommitted && viewItem == gworkRepo",
+          "group": "inline@2"
+        },
+        {
+          "command": "gworkDiff.swapCustomComparison",
+          "when": "view == gworkDiff.compare && (viewItem == gworkCompareCustomGroup || viewItem == gworkCompareCustomGroupEmpty)",
+          "group": "inline@2"
+        },
+        {
+          "command": "gworkDiff.removeCustomComparison",
+          "when": "view == gworkDiff.compare && (viewItem == gworkCompareCustomGroup || viewItem == gworkCompareCustomGroupEmpty)",
+          "group": "inline@3"
+        },
+        {
+          "command": "gworkDiff.openSourceFile",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkFileWorking || viewItem == gworkFileStaged || viewItem == gworkCompareFile)",
+          "group": "inline@1"
+        },
+        {
+          "command": "gworkDiff.discardFile",
+          "when": "view == gworkDiff.uncommitted && viewItem == gworkFileWorking",
+          "group": "inline@2"
+        },
+        {
+          "command": "gworkDiff.stageFile",
+          "when": "view == gworkDiff.uncommitted && viewItem == gworkFileWorking",
+          "group": "inline@3"
+        },
+        {
+          "command": "gworkDiff.unstageFile",
+          "when": "view == gworkDiff.uncommitted && viewItem == gworkFileStaged",
+          "group": "inline@2"
+        },
+
+        {
+          "command": "gworkDiff.openFileDiff",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkFileWorking || viewItem == gworkFileStaged || viewItem == gworkCompareFile)",
+          "group": "1_open@1"
+        },
+        {
+          "command": "gworkDiff.openSourceFile",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkFileWorking || viewItem == gworkFileStaged || viewItem == gworkCompareFile)",
+          "group": "1_open@2"
+        },
+        {
+          "command": "gworkDiff.openNodeMultiDiff",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkWorkspace || viewItem == gworkRepo || viewItem == gworkFolder || viewItem == gworkCompareGroup || viewItem == gworkCompareCustomGroup || viewItem == gworkCompareRepo || viewItem == gworkCompareFolder || viewItem == gworkCompareCommit)",
+          "group": "1_open@1"
+        },
+        {
+          "command": "gworkDiff.openInTerminal",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkWorkspace || viewItem == gworkWorkspaceEmpty || viewItem == gworkRepo || viewItem == gworkFolder || viewItem == gworkCompareGroup || viewItem == gworkCompareGroupEmpty || viewItem == gworkCompareRepo || viewItem == gworkCompareFolder)",
+          "group": "1_open@2"
+        },
+        {
+          "command": "gworkDiff.revealInExplorer",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkFileWorking || viewItem == gworkFileStaged || viewItem == gworkCompareFile || viewItem == gworkRepo || viewItem == gworkFolder || viewItem == gworkCompareRepo || viewItem == gworkCompareFolder)",
+          "group": "1_open@3"
+        },
+
+        {
+          "command": "gworkDiff.stageFile",
+          "when": "view == gworkDiff.uncommitted && viewItem == gworkFileWorking",
+          "group": "2_git@1"
+        },
+        {
+          "command": "gworkDiff.unstageFile",
+          "when": "view == gworkDiff.uncommitted && viewItem == gworkFileStaged",
+          "group": "2_git@1"
+        },
+        {
+          "command": "gworkDiff.discardFile",
+          "when": "view == gworkDiff.uncommitted && viewItem == gworkFileWorking",
+          "group": "2_git@2"
+        },
+        {
+          "command": "gworkDiff.stageAll",
+          "when": "view == gworkDiff.uncommitted && (viewItem == gworkRepo || viewItem == gworkFolder)",
+          "group": "2_git@1"
+        },
+        {
+          "command": "gworkDiff.unstageAll",
+          "when": "view == gworkDiff.uncommitted && (viewItem == gworkRepo || viewItem == gworkFolder)",
+          "group": "2_git@2"
+        },
+        {
+          "command": "gworkDiff.commitRepo",
+          "when": "view == gworkDiff.uncommitted && viewItem == gworkRepo",
+          "group": "2_git@3"
+        },
+        {
+          "command": "gworkDiff.discardAll",
+          "when": "view == gworkDiff.uncommitted && (viewItem == gworkRepo || viewItem == gworkFolder)",
+          "group": "2_git@4"
+        },
+        {
+          "command": "gworkDiff.setWorkspaceBase",
+          "when": "view == gworkDiff.compare && (viewItem == gworkCompareGroup || viewItem == gworkCompareGroupEmpty)",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "gworkDiff.resetWorkspaceBase",
+          "when": "view == gworkDiff.compare && (viewItem == gworkCompareGroup || viewItem == gworkCompareGroupEmpty)",
+          "group": "2_manage@2"
+        },
+        {
+          "command": "gworkDiff.swapCustomComparison",
+          "when": "view == gworkDiff.compare && (viewItem == gworkCompareCustomGroup || viewItem == gworkCompareCustomGroupEmpty)",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "gworkDiff.toggleComparisonMode",
+          "when": "view == gworkDiff.compare && (viewItem == gworkCompareCustomGroup || viewItem == gworkCompareCustomGroupEmpty)",
+          "group": "2_manage@2"
+        },
+        {
+          "command": "gworkDiff.removeCustomComparison",
+          "when": "view == gworkDiff.compare && (viewItem == gworkCompareCustomGroup || viewItem == gworkCompareCustomGroupEmpty)",
+          "group": "2_manage@3"
+        },
+
+        {
+          "command": "gworkDiff.copyPath",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkFileWorking || viewItem == gworkFileStaged || viewItem == gworkCompareFile || viewItem == gworkWorkspace || viewItem == gworkWorkspaceEmpty || viewItem == gworkRepo || viewItem == gworkFolder || viewItem == gworkCompareGroup || viewItem == gworkCompareGroupEmpty || viewItem == gworkCompareRepo || viewItem == gworkCompareFolder)",
+          "group": "3_copy@1"
+        },
+        {
+          "command": "gworkDiff.copyRelativePath",
+          "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkFileWorking || viewItem == gworkFileStaged || viewItem == gworkCompareFile)",
+          "group": "3_copy@2"
+        },
+        {
+          "command": "gworkDiff.copyCommitSha",
+          "when": "view == gworkDiff.compare && viewItem == gworkCompareCommit",
+          "group": "3_copy@1"
+        }
+      ]
+    }
+  }
+}
