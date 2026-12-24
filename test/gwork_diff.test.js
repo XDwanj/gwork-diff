@@ -417,3 +417,151 @@ test('CompareTreeProvider supports workspace base override and commit compact fo
     Module._load = origLoad;
   }
 });
+
+test('discoverReposInDir merges non-symlink sibling repos with .gwork-meta.json and skips symlinks', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gwork-diff-siblings-'));
+  try {
+    const wsDir = path.join(tmp, 'ws');
+    const masterDocs = path.join(tmp, 'master-docs');
+    fs.mkdirSync(path.join(wsDir, 'svc'), { recursive: true });
+    fs.mkdirSync(path.join(wsDir, 'proto'), { recursive: true });
+    fs.mkdirSync(masterDocs, { recursive: true });
+
+    git(path.join(wsDir, 'svc'), ['init', '-b', 'main']);
+    git(path.join(wsDir, 'proto'), ['init', '-b', 'release']);
+    git(masterDocs, ['init', '-b', 'master']);
+    fs.symlinkSync(masterDocs, path.join(wsDir, 'docs'));
+
+    fs.writeFileSync(
+      path.join(wsDir, '.gwork-meta.json'),
+      JSON.stringify({
+        worktrees: [
+          { name: 'svc', worktree_path: path.join(wsDir, 'svc'), base: 'origin/master', base_commit: '1111111' },
+        ],
+      })
+    );
+
+    const vscodeMock = createVscodeMock();
+    const { repoScanner } = loadExtensionModules(vscodeMock);
+    const entries = await repoScanner.discoverReposInDir(wsDir);
+    assert.deepEqual(
+      entries.map((e) => e.name),
+      ['proto', 'svc']
+    );
+    const svcEntry = entries.find((e) => e.name === 'svc');
+    assert.equal(svcEntry.base, 'origin/master');
+    assert.equal(svcEntry.baseCommit, '1111111');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    Module._load = origLoad;
+  }
+});
+
+test('integration branch (release) prefers origin/release over origin/master while feature branch still uses origin/master', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gwork-diff-release-'));
+  try {
+    const bare = path.join(tmp, 'origin.git');
+    const clone = path.join(tmp, 'proto');
+    git(tmp, ['init', '--bare', bare]);
+    git(tmp, ['clone', bare, clone]);
+
+    // Seed master + origin/HEAD -> origin/master
+    git(clone, ['checkout', '-b', 'master']);
+    fs.writeFileSync(path.join(clone, 'm.txt'), 'm1\n');
+    git(clone, ['add', 'm.txt']);
+    git(clone, ['commit', '-m', 'master init']);
+    git(clone, ['push', '-u', 'origin', 'master']);
+    git(bare, ['symbolic-ref', 'HEAD', 'refs/heads/master']);
+    git(clone, ['remote', 'set-head', 'origin', 'master']);
+
+    // Create release branch ahead of master by 1 pushed commit
+    git(clone, ['checkout', '-b', 'release']);
+    fs.writeFileSync(path.join(clone, 'rel_pushed.txt'), 'already on origin/release\n');
+    git(clone, ['add', 'rel_pushed.txt']);
+    git(clone, ['commit', '-m', 'release pushed commit']);
+    git(clone, ['push', '-u', 'origin', 'release']);
+
+    // Clean working tree on release -> must report 0 changes against origin/release!
+    const vscodeMock = createVscodeMock();
+    const { repoScanner } = loadExtensionModules(vscodeMock);
+    const { changes: cleanChanges } = await repoScanner.scanWorkspaceDir(clone);
+    assert.equal(cleanChanges.length, 0);
+
+    // Local modification on release -> shows ONLY local modification with base origin/release
+    fs.writeFileSync(path.join(clone, 'm.txt'), 'm1\nlocal edit\n');
+    const { changes: dirtyChanges } = await repoScanner.scanWorkspaceDir(clone);
+    assert.equal(dirtyChanges.length, 1);
+    assert.equal(dirtyChanges[0].base_source, 'merge-base:origin/release');
+    assert.deepEqual(
+      dirtyChanges[0].files.map((f) => f.path),
+      ['m.txt']
+    );
+
+    // Feature branch pushed to origin/feat-x still compares against origin/master
+    git(clone, ['checkout', '--', 'm.txt']);
+    git(clone, ['checkout', '-b', 'feat-x', 'master']);
+    fs.writeFileSync(path.join(clone, 'feat.txt'), 'my pr\n');
+    git(clone, ['add', 'feat.txt']);
+    git(clone, ['commit', '-m', 'feat commit']);
+    git(clone, ['push', '-u', 'origin', 'feat-x']);
+    const { changes: featChanges } = await repoScanner.scanWorkspaceDir(clone);
+    assert.equal(featChanges.length, 1);
+    assert.equal(featChanges[0].base_source, 'merge-base:origin/master');
+    assert.deepEqual(
+      featChanges[0].files.map((f) => f.path),
+      ['feat.txt']
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    Module._load = origLoad;
+  }
+});
+
+test('UncommittedTreeProvider.refreshFromGit invokes repo.status() and notifies changed repos', async () => {
+  const folders = [{ name: 'ws', uri: { scheme: 'file', fsPath: '/ws' } }];
+  const vscodeMock = createVscodeMock({ folders });
+  const { uncommittedView } = loadExtensionModules(vscodeMock);
+  try {
+    const statusCalls = [];
+    const repoDirty = {
+      rootUri: vscodeMock.Uri.file('/ws/sale-admin-go'),
+      state: {
+        HEAD: { name: 'fix' },
+        mergeChanges: [],
+        workingTreeChanges: [{ uri: vscodeMock.Uri.file('/ws/sale-admin-go/a.go'), status: 5 }],
+        untrackedChanges: [],
+        indexChanges: [],
+      },
+      async status() {
+        statusCalls.push('sale-admin-go');
+        // Simulate external commit clearing stale change
+        this.state.workingTreeChanges = [];
+      },
+    };
+    const repoClean = {
+      rootUri: vscodeMock.Uri.file('/ws/mini-app'),
+      state: { HEAD: { name: 'fix' }, mergeChanges: [], workingTreeChanges: [], untrackedChanges: [], indexChanges: [] },
+      async status() {
+        statusCalls.push('mini-app');
+      },
+    };
+
+    const notified = [];
+    const dummyCtx = {
+      globalState: { get: (_, d) => d, update: async () => {} },
+      workspaceState: { get: (_, d) => d, update: async () => {} },
+    };
+    const prov = new uncommittedView.UncommittedTreeProvider(dummyCtx, (keys) => notified.push(...keys));
+    prov._gitApi = { repositories: [repoClean, repoDirty] };
+    prov.refresh();
+    assert.equal(prov.getChildren()[0].repos.length, 1);
+
+    await prov.refreshFromGit();
+    // Dirty repo refreshed first, then clean repo
+    assert.deepEqual(statusCalls, ['sale-admin-go', 'mini-app']);
+    assert.equal(prov.getChildren()[0].repos.length, 0);
+    assert.deepEqual(notified, ['/ws/sale-admin-go']);
+  } finally {
+    Module._load = origLoad;
+  }
+});

@@ -503,8 +503,25 @@ function activate(context) {
 
   // ---- 视图刷新与 Tree/List 切换 ----
 
-  const cmdRefreshUncommitted = vscode.commands.registerCommand('gworkDiff.refreshUncommitted', () => {
-    uncommittedProvider.refresh();
+  const cmdRefreshUncommitted = vscode.commands.registerCommand('gworkDiff.refreshUncommitted', async () => {
+    try {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: 'GWork Uncommitted: Refreshing Git status...' },
+        () => uncommittedProvider.refreshFromGit()
+      );
+    } catch (err) {
+      vscode.window.showErrorMessage(`GWork Diff: Refresh failed: ${err.message}`);
+    }
+  });
+  const cmdRefreshUncommittedNode = vscode.commands.registerCommand('gworkDiff.refreshUncommittedNode', async (node) => {
+    if (!node) {
+      return;
+    }
+    try {
+      await uncommittedProvider.refreshFromGit(node);
+    } catch (err) {
+      vscode.window.showErrorMessage(`GWork Diff: Refresh failed: ${err.message}`);
+    }
   });
   const cmdUncommittedViewAsTree = vscode.commands.registerCommand('gworkDiff.uncommittedViewAsTree', () =>
     uncommittedProvider.setViewMode('tree')
@@ -554,6 +571,7 @@ function activate(context) {
     cmdDiscardAll,
     cmdCommitRepo,
     cmdRefreshUncommitted,
+    cmdRefreshUncommittedNode,
     cmdUncommittedViewAsTree,
     cmdUncommittedViewAsList,
     cmdCompareViewAsTree,

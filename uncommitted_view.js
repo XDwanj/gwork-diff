@@ -379,6 +379,88 @@ class UncommittedTreeProvider {
     }
   }
 
+  async _runRepoStatusBatch(repos, concurrency = 6) {
+    const queue = repos.filter((r) => r && typeof r.status === 'function');
+    if (queue.length === 0) {
+      return;
+    }
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+      while (idx < queue.length) {
+        const repo = queue[idx++];
+        try {
+          await repo.status();
+        } catch {
+          // 忽略单个仓库瞬态失败
+        }
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  /**
+   * 主动调用 vscode.git 的 repo.status() 刷新真实 Git 状态，避免外部 CLI commit 后残留陈旧缓存。
+   * 全局刷新时先刷新当前有变更的仓库立即更新 UI，再补刷其余仓库。
+   */
+  async refreshFromGit(node = null) {
+    if (!this._gitApi) {
+      this._gitApi = await getGitApi();
+    }
+    if (!this._gitApi) {
+      this.refresh();
+      return;
+    }
+
+    const allRepos = this._gitApi.repositories || [];
+    let priorityRepos = [];
+    let restRepos = [];
+
+    if (node && node.type === 'repo' && node.repo) {
+      priorityRepos = [node.repo];
+    } else if (node && node.type === 'workspace' && node.key) {
+      const wsPrefix = node.key + path.sep;
+      priorityRepos = allRepos.filter((r) => {
+        const p = r.rootUri.fsPath;
+        return p === node.key || p.startsWith(wsPrefix);
+      });
+    } else {
+      for (const repo of allRepos) {
+        if (collectRepoFileEntries(repo).length > 0) {
+          priorityRepos.push(repo);
+        } else {
+          restRepos.push(repo);
+        }
+      }
+    }
+
+    const changedKeys = [];
+    const syncAndTrack = (repos) => {
+      for (const repo of repos) {
+        const key = repo.rootUri.fsPath;
+        const nextSig = computeRepoSignature(repo, collectRepoFileEntries(repo));
+        if (nextSig !== this._repoSignatures.get(key)) {
+          changedKeys.push(key);
+        }
+      }
+      this.refresh();
+    };
+
+    if (priorityRepos.length > 0) {
+      await this._runRepoStatusBatch(priorityRepos);
+      syncAndTrack(priorityRepos);
+    }
+    if (restRepos.length > 0) {
+      await this._runRepoStatusBatch(restRepos);
+      syncAndTrack(restRepos);
+    }
+    if (priorityRepos.length === 0 && restRepos.length === 0) {
+      this.refresh();
+    }
+    if (changedKeys.length > 0 && this._onRepoChangedCallback) {
+      this._onRepoChangedCallback(Array.from(new Set(changedKeys)));
+    }
+  }
+
   refresh() {
     this._workspaceGroups = groupUncommittedByWorkspace(this._gitApi);
     if (this._gitApi) {

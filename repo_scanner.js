@@ -66,40 +66,7 @@ function loadWorktreesFromMeta(metaPath) {
   return entries;
 }
 
-async function discoverReposInDir(dirPath, options = {}) {
-  const resolved = path.resolve(dirPath);
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-    return [];
-  }
-
-  const metadataFile =
-    options.metadataFile !== undefined ? options.metadataFile : getExtensionSettings().metadataFile;
-  if (metadataFile) {
-    const metaPath = path.join(resolved, metadataFile);
-    if (fs.existsSync(metaPath) && fs.statSync(metaPath).isFile()) {
-      try {
-        return loadWorktreesFromMeta(metaPath);
-      } catch {
-        return [];
-      }
-    }
-  }
-
-  const topRes = await runGitQuiet(resolved, ['rev-parse', '--show-toplevel']);
-  if (topRes.ok && topRes.stdout.trim()) {
-    const top = path.resolve(topRes.stdout.trim());
-    return [
-      {
-        name: path.basename(top),
-        repoPath: top,
-        workspaceName: path.basename(resolved),
-        workspacePath: resolved,
-        base: null,
-        baseCommit: null,
-      },
-    ];
-  }
-
+function scanImmediateChildRepos(resolved, { includeSymlinks = true } = {}) {
   const entries = [];
   let children = [];
   try {
@@ -114,6 +81,9 @@ async function discoverReposInDir(dirPath, options = {}) {
     const childPath = path.join(resolved, child.name);
     let isDir = child.isDirectory();
     if (child.isSymbolicLink()) {
+      if (!includeSymlinks) {
+        continue;
+      }
       try {
         isDir = fs.statSync(childPath).isDirectory();
       } catch {
@@ -138,10 +108,75 @@ async function discoverReposInDir(dirPath, options = {}) {
   return entries;
 }
 
+async function discoverReposInDir(dirPath, options = {}) {
+  const resolved = path.resolve(dirPath);
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    return [];
+  }
+
+  const metadataFile =
+    options.metadataFile !== undefined ? options.metadataFile : getExtensionSettings().metadataFile;
+  if (metadataFile) {
+    const metaPath = path.join(resolved, metadataFile);
+    if (fs.existsSync(metaPath) && fs.statSync(metaPath).isFile()) {
+      let metaEntries = [];
+      try {
+        metaEntries = loadWorktreesFromMeta(metaPath);
+      } catch {
+        metaEntries = [];
+      }
+      // 合并发现同级非软链子仓库（如独立 clone 的 proto/share），同时跳过 docs/linters 等指向主干的软链
+      const byPath = new Map(metaEntries.map((e) => [e.repoPath, e]));
+      for (const sibling of scanImmediateChildRepos(resolved, { includeSymlinks: false })) {
+        if (!byPath.has(sibling.repoPath)) {
+          byPath.set(sibling.repoPath, sibling);
+        }
+      }
+      const merged = Array.from(byPath.values());
+      merged.sort((a, b) => a.name.localeCompare(b.name));
+      return merged;
+    }
+  }
+
+  const topRes = await runGitQuiet(resolved, ['rev-parse', '--show-toplevel']);
+  if (topRes.ok && topRes.stdout.trim()) {
+    const top = path.resolve(topRes.stdout.trim());
+    return [
+      {
+        name: path.basename(top),
+        repoPath: top,
+        workspaceName: path.basename(resolved),
+        workspacePath: resolved,
+        base: null,
+        baseCommit: null,
+      },
+    ];
+  }
+
+  return scanImmediateChildRepos(resolved, { includeSymlinks: true });
+}
+
 async function discoverSingleRepoEntry(workspacePath, repoPath) {
   const target = path.resolve(repoPath);
   const entries = await discoverReposInDir(workspacePath);
   return entries.find((e) => e.repoPath === target) || null;
+}
+
+function isIntegrationBranchName(branchName, baseBranches = DEFAULT_BASE_BRANCHES) {
+  if (!branchName) {
+    return false;
+  }
+  const builtIn = new Set(['main', 'master', 'develop', 'release']);
+  if (builtIn.has(branchName) || branchName.startsWith('release/')) {
+    return true;
+  }
+  for (const ref of baseBranches || []) {
+    const shortName = ref.replace(/^origin\//, '');
+    if (shortName === branchName) {
+      return true;
+    }
+  }
+  return false;
 }
 
 async function detectDefaultBaseCandidates(entry, includeUpstream, baseBranches = DEFAULT_BASE_BRANCHES) {
@@ -149,9 +184,19 @@ async function detectDefaultBaseCandidates(entry, includeUpstream, baseBranches 
   if (entry.base) {
     candidates.push(entry.base);
   }
+  let upstreamRef = '';
+  let branchName = '';
   if (includeUpstream) {
-    const curBranch = await runGitQuiet(entry.repoPath, ['symbolic-ref', '-q', '--short', 'HEAD']);
-    const branchName = curBranch.ok ? curBranch.stdout.trim() : '';
+    const [curBranch, upstream] = await Promise.all([
+      runGitQuiet(entry.repoPath, ['symbolic-ref', '-q', '--short', 'HEAD']),
+      runGitQuiet(entry.repoPath, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']),
+    ]);
+    branchName = curBranch.ok ? curBranch.stdout.trim() : '';
+    upstreamRef = upstream.ok ? upstream.stdout.trim() : '';
+    // 当前处于 release/develop/main/master 等集成或发布分支时，优先对齐自身 upstream（如 origin/release）
+    if (upstreamRef && isIntegrationBranchName(branchName, baseBranches)) {
+      candidates.push(upstreamRef);
+    }
     if (branchName) {
       const vscodeBase = await runGitQuiet(entry.repoPath, [
         'config',
@@ -168,11 +213,8 @@ async function detectDefaultBaseCandidates(entry, includeUpstream, baseBranches 
     candidates.push(originHead.stdout.trim());
   }
   candidates.push(...(baseBranches && baseBranches.length > 0 ? baseBranches : DEFAULT_BASE_BRANCHES));
-  if (includeUpstream) {
-    const upstream = await runGitQuiet(entry.repoPath, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']);
-    if (upstream.ok && upstream.stdout.trim()) {
-      candidates.push(upstream.stdout.trim());
-    }
+  if (upstreamRef) {
+    candidates.push(upstreamRef);
   }
   return Array.from(new Set(candidates));
 }

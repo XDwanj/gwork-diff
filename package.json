@@ -2,7 +2,7 @@
   "name": "gwork-diff",
   "displayName": "GworkDiff",
   "description": "Self-contained workspace-grouped uncommitted changes and native Compare References views for VS Code.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "xdwanj",
   "license": "MIT",
   "repository": {
@@ -139,6 +139,12 @@
         "command": "gworkDiff.refreshUncommitted",
         "category": "GWork Diff",
         "title": "Refresh Uncommitted Changes",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gworkDiff.refreshUncommittedNode",
+        "category": "GWork Diff",
+        "title": "Refresh Status",
         "icon": "$(refresh)"
       },
       {
@@ -289,6 +295,7 @@
     "menus": {
       "commandPalette": [
         { "command": "gworkDiff.refreshUncommitted", "when": "false" },
+        { "command": "gworkDiff.refreshUncommittedNode", "when": "false" },
         { "command": "gworkDiff.refreshCompare", "when": "false" },
         { "command": "gworkDiff.clearCustomComparisons", "when": "false" },
         { "command": "gworkDiff.removeCustomComparison", "when": "false" },
@@ -424,6 +431,11 @@
           "command": "gworkDiff.openInTerminal",
           "when": "(view == gworkDiff.uncommitted || view == gworkDiff.compare) && (viewItem == gworkWorkspace || viewItem == gworkWorkspaceEmpty || viewItem == gworkRepo || viewItem == gworkFolder || viewItem == gworkCompareGroup || viewItem == gworkCompareGroupEmpty || viewItem == gworkCompareRepo || viewItem == gworkCompareFolder)",
           "group": "1_open@2"
+        },
+        {
+          "command": "gworkDiff.refreshUncommittedNode",
+          "when": "view == gworkDiff.uncommitted && (viewItem == gworkWorkspace || viewItem == gworkWorkspaceEmpty || viewItem == gworkRepo)",
+          "group": "1_open@3"
         },
         {
           "command": "gworkDiff.revealInExplorer",

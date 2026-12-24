@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Merge non-symlink sibling Git repositories (such as cloned `proto` / `share` repos) alongside `.gwork-meta.json` worktrees in `GWork Compare`, while skipping shared symlinks like `docs` / `linters`.
+- Prefer tracking `@{upstream}` (e.g. `origin/release`) before `origin/HEAD` when checked out on integration/release branches (`release`, `release/*`, `develop`, `main`, `master`), keeping feature branches aligned with `origin/HEAD` / trunk.
+- Make `GWork Uncommitted` refresh actively invoke `vscode.git` `repo.status()` (prioritizing currently dirty repos first) so externally committed worktree changes clear stale cache immediately, plus right-click `Refresh Status` on workspace and repo nodes.
+
 ## 0.2.0
 
 - Extracted into standalone repository `XDwanj/gwork-diff` (`displayName`: `GworkDiff`) with automated VSIX packaging via GitHub Actions.
